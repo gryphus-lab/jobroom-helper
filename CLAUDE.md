@@ -12,8 +12,9 @@ This project is driven by `uv` (Python 3.12+, see `mise.toml` for tooling). `mis
 
 ```bash
 uv sync                                  # install deps (mise run install)
-uv run -m jobroom_helper new             # process new entries (mise run new); also: uv run autofill
-uv run -m jobroom_helper update-rejections  # update rejected entries (mise run update)
+uv run -m jobroom_helper update          # add new entries and sync rejections/interviews (mise update)
+uv run -m jobroom_helper new             # legacy standalone new-entry mode
+uv run -m jobroom_helper update-rejections  # legacy standalone outcome-update mode
 uv run -m jobroom_helper create <url>    # scrape a URL and insert an application (mise run create)
 uv run -m jobroom_helper list            # list tracked applications (mise run list)
 uv run pytest                            # run all tests (mise run test); coverage is on by default → htmlcov/
@@ -26,7 +27,7 @@ Note: pytest's `addopts` always runs coverage (`--cov`, html + term-missing). Te
 
 ## Architecture
 
-The run is a linear pipeline in `__main__.py:main()`:
+`mise update` uses `__main__.py:_run_update_all()` to fetch three disjoint queues (new open applications in the current control period, dirty rejections across periods, and dirty interview progressions), then uses one browser/login to process them in that order. Each entry still requires manual review. The new-entry phase is a linear pipeline:
 
 1. **Fetch** — `ApplicationStore.get_database_data()` queries the local SQLite database with a filter built by `get_month_filter()`: records whose `Applied date` falls in the current calendar month **and** `Tracked == false`. Returns a pandas `DataFrame`, one row per application, with the row `id` preserved as a column.
 2. **Transform** — `prepare_dataframe()` mutates the DataFrame in place: trims `PLZ_Ort` to its first 4 chars (postal code for the typeahead), unpacks `Date`/`Type` via `extract_formatted_field` (which `ast.literal_eval`s a stringified `{"string": ...}` dict), and hardcodes `RAV`/`Arbeitspensum`/`Status` to `"false"` (these drive radio-button selectors, not literal values).

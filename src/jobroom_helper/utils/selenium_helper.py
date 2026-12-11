@@ -399,7 +399,7 @@ def _format_absagegrund(update_date, update_details):
 def _print_rejection_header(index, total, company, role, absagegrund):
     print(f"\n{'=' * 60}")
     print(f"Updating rejection {index + 1}/{total}: {company} - {role}")
-    print(f"   Absagegrund: {absagegrund[:80]}...")
+    print(f"   Absagegrund (full field): {absagegrund}")
     print(f"{'=' * 60}")
 
 
@@ -466,6 +466,17 @@ def _process_rejected_entry(driver, wait, store, row, index, total):
         print(
             f"\n⚠️  Skipping {company} - {role}: "
             "missing Last Update Date or Update Details"
+        )
+        return
+
+    # Update Details is copied verbatim into the public-facing Absagegrund.
+    # Sync bookkeeping belongs in Notes, never in the rejection reason.
+    sync_terms = ("job-room", "job room", "sync pending", "sync complete", "tracked=")
+    if any(term in update_details.casefold() for term in sync_terms):
+        print(
+            f"\n⚠️  Skipping {company} - {role}: "
+            "Update Details contains Job-Room sync metadata; "
+            "enter only the rejection explanation before retrying."
         )
         return
 

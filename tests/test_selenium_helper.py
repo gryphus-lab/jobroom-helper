@@ -272,6 +272,35 @@ def test_format_absagegrund_parses_date_and_falls_back():
     )
 
 
+def test_rejection_sync_metadata_is_not_sent_as_absagegrund(monkeypatch, capsys):
+    """Do not open an entry when the reason contains tracker bookkeeping."""
+    monkeypatch.setattr(
+        selenium_helper,
+        "_search_for_company",
+        lambda *args: (_ for _ in ()).throw(AssertionError("should skip")),
+    )
+    selenium_helper._process_rejected_entry(
+        None,
+        None,
+        None,
+        {
+            "Company": "Anthropic",
+            "Role": "Applied AI Architect, Industries",
+            "Last Update Date": "2026-12-11",
+            "Update Details": "Rejected for this role; Job-Room sync pending.",
+        },
+        0,
+        1,
+    )
+    assert "Skipping Anthropic" in capsys.readouterr().out
+
+
+def test_rejection_header_displays_full_field(capsys):
+    reason = "11.12: No individual explanation given; longer text remains visible"
+    selenium_helper._print_rejection_header(0, 1, "Acme", "Architect", reason)
+    assert f"Absagegrund (full field): {reason}" in capsys.readouterr().out
+
+
 def test_is_absagegrund_candidate_filters_non_reason_fields():
     class Elem:
         def __init__(self, el_id, visible=True):

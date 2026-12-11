@@ -200,24 +200,26 @@ def test_interview_filter_selects_dirty_vorstellungsgespraech():
     assert tracked_clause["checkbox"]["equals"] is False
 
 
-def test_month_filter_excludes_interview_rows(monkeypatch):
-    """The `new` flow must not re-log an Applied row already in interview.
-
-    A Vorstellungsgespräch row stays Stage='Applied' and dirty, so without an
-    explicit guard the `new` filter would pick it up and log it a second time
-    as a brand-new work effort. The month filter therefore excludes rows whose
-    Status is 'Vorstellungsgespräch' (handled by the interview update flow).
-    """
+def test_month_filter_excludes_progressed_rows(monkeypatch):
+    """A dirty non-open outcome must never become a second new work effort."""
     monkeypatch.setattr(
         main_mod, "_get_open_period", lambda: ("2024-01-01", "2024-02-05")
     )
 
     month_filter = main_mod.get_month_filter()
 
-    status_clause = next(
-        c for c in month_filter["and"] if c.get("property") == "Status"
-    )
-    assert status_clause["status"]["does_not_equal"] == "Vorstellungsgespräch"
+    excluded = {
+        c["status"]["does_not_equal"]
+        for c in month_filter["and"]
+        if c.get("property") == "Status"
+    }
+    assert excluded == {
+        "Vorstellungsgespräch",
+        "Zweitgespräch",
+        "Zusage",
+        "Absage",
+        "Zurückgezogen",
+    }
 
 
 def test_create_arg_parser_uses_expected_defaults():
@@ -1307,9 +1309,12 @@ def test_main_dispatches_modes(monkeypatch):
         main_mod, "_run_new_entries", lambda store: calls.append(("new", store))
     )
     monkeypatch.setattr(
+        main_mod, "_run_update_all", lambda store: calls.append(("update", store))
+    )
+    monkeypatch.setattr(
         main_mod,
         "_run_update_rejections",
-        lambda store: calls.append(("update", store)),
+        lambda store: calls.append(("legacy-update", store)),
     )
     monkeypatch.setattr(
         main_mod, "_run_list", lambda store: calls.append(("list", store))
@@ -1319,13 +1324,17 @@ def test_main_dispatches_modes(monkeypatch):
     main_mod.main()
     assert calls[0][0] == "new"
 
-    monkeypatch.setattr(main_mod.sys, "argv", ["prog", "update-rejections"])
+    monkeypatch.setattr(main_mod.sys, "argv", ["prog", "update"])
     main_mod.main()
     assert calls[1][0] == "update"
 
+    monkeypatch.setattr(main_mod.sys, "argv", ["prog", "update-rejections"])
+    main_mod.main()
+    assert calls[2][0] == "legacy-update"
+
     monkeypatch.setattr(main_mod.sys, "argv", ["prog", "list"])
     main_mod.main()
-    assert calls[2][0] == "list"
+    assert calls[3][0] == "list"
 
     monkeypatch.setattr(main_mod.sys, "argv", ["prog", "invalid"])
     with pytest.raises(SystemExit):
@@ -1358,6 +1367,78 @@ def test_run_list_empty_and_populated(capsys):
     assert "Acme" in out
     assert "Engineer" in out
     assert "Company site" in out
+
+
+def test_update_all_uses_one_session_and_orders_three_queues(monkeypatch):
+    """One update run adds open work, then updates existing outcomes."""
+    events = []
+    driver = FakeDriver()
+    queues = {
+        "new": pd.DataFrame([{"id": "new", "Company": "New Co"}]),
+        "rejected": pd.DataFrame(
+            [{"id": "rejected", "Update Details": "No explanation"}]
+        ),
+        "interview": pd.DataFrame([{"id": "interview"}]),
+    }
+
+    class Store:
+        def get_database_data(self, filter):
+            events.append(("query", filter))
+            return queues[filter].copy()
+
+    for name in queues:
+        monkeypatch.setattr(
+            main_mod,
+            f"get_{'month' if name == 'new' else name}_filter",
+            lambda name=name: name,
+        )
+    monkeypatch.setattr(main_mod, "_create_driver", lambda: (driver, "wait"))
+    monkeypatch.setattr(
+        main_mod, "prepare_dataframe", lambda df: events.append("prepare")
+    )
+    monkeypatch.setattr(main_mod, "handle_login", lambda d: events.append("login"))
+    monkeypatch.setattr(
+        main_mod, "process_records", lambda d, w, df, s: events.append("new")
+    )
+    monkeypatch.setattr(
+        main_mod,
+        "update_rejected_records",
+        lambda d, w, df, s: events.append("rejected"),
+    )
+    monkeypatch.setattr(
+        main_mod,
+        "update_interview_records",
+        lambda d, w, df, s: events.append("interview"),
+    )
+    monkeypatch.setattr(builtins, "input", lambda prompt: events.append("close"))
+
+    main_mod._run_update_all(Store())
+
+    assert events == [
+        ("query", "new"),
+        ("query", "rejected"),
+        ("query", "interview"),
+        "prepare",
+        "login",
+        "new",
+        "rejected",
+        "interview",
+        "close",
+    ]
+    assert driver.quit_called
+
+
+def test_update_all_skips_browser_when_no_work(monkeypatch):
+    class Store:
+        def get_database_data(self, filter):
+            return pd.DataFrame()
+
+    monkeypatch.setattr(
+        main_mod,
+        "_create_driver",
+        lambda: (_ for _ in ()).throw(AssertionError("browser opened")),
+    )
+    main_mod._run_update_all(Store())
 
 
 def test_run_new_entries_handles_empty_and_error(monkeypatch):

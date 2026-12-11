@@ -20,22 +20,15 @@ def test_mise_toml_is_valid_toml(mise_config):
     assert "tasks" in mise_config
 
 
-def test_new_task_has_short_alias(mise_config):
-    """Test that the 'new' task exposes the 'n' alias."""
-    new_task = mise_config["tasks"]["new"]
-    assert new_task["run"] == "uv run -m jobroom_helper new"
-    assert new_task["alias"] == ["n"]
+def test_new_task_is_merged_into_update(mise_config):
+    """One mise task handles new applications and later status changes."""
+    assert "new" not in mise_config["tasks"]
 
 
-def test_update_task_runs_update_rejections_with_short_alias(mise_config):
-    """Regression test: the 'update' task must run the 'update-rejections'
-    entry point (not dependency updates) and expose the 'u' alias.
-
-    This guards against re-introducing the earlier naming collision where
-    'update' ambiguously referred to both dependency updates and the
-    update-rejections script."""
+def test_update_task_runs_unified_sync_with_short_alias(mise_config):
+    """Update runs the unified CLI, not the legacy outcome-only mode."""
     update_task = mise_config["tasks"]["update"]
-    assert update_task["run"] == "uv run -m jobroom_helper update-rejections"
+    assert update_task["run"] == "uv run -m jobroom_helper update"
     assert update_task["alias"] == ["u"]
 
 
