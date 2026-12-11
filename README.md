@@ -107,15 +107,14 @@ uv run -m jobroom_helper list
 ### Run with uv
 
 ```bash
-# Process new untracked entries for the current month
-uv run -m jobroom_helper new
+# Add open applications and update rejections/first interviews in one run
+uv run -m jobroom_helper update
 
-# Update rejected entries
-uv run -m jobroom_helper update-rejections
-
-# Or using mise
-mise run new
+# Or using mise (also: mise update)
 mise run update
+
+# The run opens Job-Room once and pauses for review before each submission.
+# Older direct CLI modes `new` and `update-rejections` remain available for troubleshooting.
 ```
 
 ### Run tests

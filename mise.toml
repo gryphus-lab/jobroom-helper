@@ -25,14 +25,9 @@ echo "Python: $(python --version)"
 description = "Install dependencies using uv"
 run = "uv sync"
 
-[tasks.new]
-description = "Run the main script for 'new' entries"
-run = "uv run -m jobroom_helper new"
-alias = ["n"]
-
 [tasks.update]
-description = "Sync status changes to Job-Room (rejections + interview progressions)"
-run = "uv run -m jobroom_helper update-rejections"
+description = "Sync new applications and status changes to Job-Room"
+run = "uv run -m jobroom_helper update"
 alias = ["u"]
 
 [tasks.add]

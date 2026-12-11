@@ -157,15 +157,20 @@ def get_month_filter():
             {"property": APPLIED_DATE, "date": {"before": end_date}},
             {"property": "Tracked", "checkbox": {"equals": False}},
             {"property": "Stage", "status": {"equals": "Applied"}},
-            # Exclude rows that are Applied but have already progressed to an
-            # interview: those are a dirty *status change* handled by the
-            # ``update`` workflow (get_interview_filter), not brand-new work
-            # efforts. Without this guard a Vorstellungsgespräch row submitted
-            # in the open period would be logged a second time as a new entry.
-            {
-                "property": "Status",
-                "status": {"does_not_equal": "Vorstellungsgespräch"},
-            },
+            # Only open rows can become new work efforts. A dirty progression
+            # must not be re-created as a second application. Only the first
+            # interview and rejection currently have update handlers; other
+            # later statuses are excluded until they get explicit handlers.
+            *[
+                {"property": "Status", "status": {"does_not_equal": status}}
+                for status in (
+                    "Vorstellungsgespräch",
+                    "Zweitgespräch",
+                    "Zusage",
+                    "Absage",
+                    "Zurückgezogen",
+                )
+            ],
         ]
     }
 
@@ -353,9 +358,11 @@ def _run_create_from_args(store, args: list[str]) -> None:
 
 def main():
     """Main entry point for the autofill script."""
-    mode = sys.argv[1] if len(sys.argv) > 1 else "new"
+    mode = sys.argv[1] if len(sys.argv) > 1 else "update"
 
-    if mode == "update-rejections":
+    if mode == "update":
+        _run_update_all(ApplicationStore())
+    elif mode == "update-rejections":
         _run_update_rejections(ApplicationStore())
     elif mode == "new":
         _run_new_entries(ApplicationStore())
@@ -363,8 +370,65 @@ def main():
         _run_list(ApplicationStore())
     else:
         print(f"Unknown mode: {mode}")
-        print("Usage: uv run -m jobroom_helper [new|update-rejections|list]")
+        print("Usage: uv run -m jobroom_helper [update|new|update-rejections|list]")
         sys.exit(1)
+
+
+def _run_update_all(store):
+    """Sync new applications, rejections and interviews in one browser session.
+
+    The queues are disjoint: new work efforts are open Applied rows in the
+    current control period, while outcomes can belong to older periods. Fetch
+    each queue before changing any Tracked flags, then process in that order.
+    Individual entries remain subject to the existing manual review prompts.
+    """
+    new = store.get_database_data(filter=get_month_filter())
+    rejected = store.get_database_data(filter=get_rejected_filter())
+    pending_rejections = len(rejected)
+    if not rejected.empty:
+        rejected = _filter_rejected_records(rejected)
+    interviews = store.get_database_data(filter=get_interview_filter())
+    if pending_rejections > len(rejected):
+        print(
+            f"⚠️ {pending_rejections - len(rejected)} rejection(s) skipped: "
+            "enter an explanation in Update Details first."
+        )
+
+    if new.empty and rejected.empty and interviews.empty:
+        print("\n     ⚠️ No new applications or status changes to sync.")
+        return
+
+    print(
+        f"✅ To sync: {len(new)} new, {len(rejected)} rejection(s), "
+        f"{len(interviews)} interview(s)"
+    )
+    if not new.empty:
+        prepare_dataframe(new)
+
+    driver, wait = _create_driver()
+    try:
+        print("🌐 Opening Job-Room...")
+        handle_login(driver)
+        if not new.empty:
+            print("\n🚀 Adding new applications...")
+            process_records(driver, wait, new, store)
+        if not rejected.empty:
+            print("\n🔄 Updating rejections...")
+            update_rejected_records(driver, wait, rejected, store)
+        if not interviews.empty:
+            print("\n🔄 Updating interviews...")
+            update_interview_records(driver, wait, interviews, store)
+    except Exception as exc:
+        print(f"❌ Error: {exc}")
+        try:
+            driver.save_screenshot("results/jobroom_update_main_error.png")
+        except Exception as screenshot_exc:
+            print(f"   ⚠️ Could not save screenshot: {screenshot_exc}")
+        traceback.print_exc()
+        raise
+    finally:
+        input("\nPress Enter to close browser...")
+        driver.quit()
 
 
 def _run_list(store):
